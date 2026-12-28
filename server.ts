@@ -16,8 +16,26 @@ const FFMPEG_MISSING_MESSAGE =
   "ffmpeg is not installed or not on PATH. Install ffmpeg (for example `sudo apt install ffmpeg`) and restart BB.";
 
 const LOCAL_INSTALL_DIR = join(homedir(), ".local", "share", "bb-plugin-tinyasr");
-const LOCAL_BINARY_URL =
-  "https://github.com/tikhomirov/tinyasr-server/releases/latest/download/tinyasr-server-linux-x86_64";
+const RELEASE_BASE_URL =
+  "https://github.com/tikhomirov/tinyasr-server/releases/latest/download";
+
+function localBinaryAsset(): string {
+  const platform = process.platform;
+  const arch = process.arch;
+  if (platform === "darwin") {
+    return arch === "arm64"
+      ? "tinyasr-server-macos-arm64"
+      : "tinyasr-server-macos-x86_64";
+  }
+  if (platform === "win32") {
+    return "tinyasr-server-windows-x86_64.exe";
+  }
+  return "tinyasr-server-linux-x86_64";
+}
+
+function localBinaryFileName(): string {
+  return process.platform === "win32" ? "tinyasr-server.exe" : "tinyasr-server";
+}
 const MODEL_URLS: Record<string, string> = {
   "en-ru-uk.tzf.gz":
     "https://raw.githubusercontent.com/dkaraush/tinyasr/main/models/en-ru-uk.tzf.gz",
@@ -199,10 +217,10 @@ async function ensureLocalServer(baseUrl: string, config: {
     if (!binaryPath || !modelDir || !(await exists(binaryPath))) {
       await mkdir(LOCAL_INSTALL_DIR, { recursive: true });
       if (!binaryPath || !(await exists(binaryPath))) {
-        binaryPath = join(LOCAL_INSTALL_DIR, "tinyasr-server");
+        binaryPath = join(LOCAL_INSTALL_DIR, localBinaryFileName());
         if (!(await exists(binaryPath))) {
-          await downloadFile(LOCAL_BINARY_URL, binaryPath);
-          await chmod(binaryPath, 0o755);
+          await downloadFile(`${RELEASE_BASE_URL}/${localBinaryAsset()}`, binaryPath);
+          if (process.platform !== "win32") await chmod(binaryPath, 0o755);
         }
       }
       if (!modelDir || !(await exists(modelDir))) {

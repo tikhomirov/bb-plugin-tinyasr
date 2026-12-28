@@ -73,4 +73,4 @@ to its URL. Otherwise BB can set up a local server for you:
    then starts the server automatically.
 
 Alternatively, set `local_binary_path` and `local_model_dir` to use existing
-files. Requires Linux x86_64 (glibc, OpenSSL 3) and `ffmpeg`.
+files. Supports Linux x86_64, macOS (arm64/x86_64) and Windows x86_64; requires `ffmpeg`.
