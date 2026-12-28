@@ -59,3 +59,16 @@ checks that `ffmpeg` is available.
 ## License
 
 MIT
+
+## Local server
+
+If you do not have a TinyASR server, you can run one locally:
+
+1. Clone and build the server: https://github.com/tikhomirov/tinyasr-server
+   (`cargo build --release`).
+2. Download the TinyASR model into a directory (e.g. `./models`).
+3. Start it: `PORT=8093 TINYASR_MODEL_DIR=./models ./target/release/tinyasr-server`
+   (or set `local_binary_path` + `local_model_dir` and enable `auto_start_local`
+   in the plugin settings to let BB start it automatically when `base_url`
+   points at localhost).
+4. Set `base_url` to `http://127.0.0.1:8093/v1`.

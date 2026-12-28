@@ -101,6 +101,86 @@ async function convertToWav(input: Buffer, signal?: AbortSignal): Promise<Buffer
   });
 }
 
+
+let localServerProcess: ReturnType<typeof spawn> | null = null;
+let localServerStarting = false;
+
+function isLocalBaseUrl(baseUrl: string): boolean {
+  try {
+    const url = new URL(baseUrl);
+    return url.hostname === "localhost" || url.hostname === "127.0.0.1";
+  } catch {
+    return false;
+  }
+}
+
+function localServerPort(baseUrl: string): number {
+  try {
+    const url = new URL(baseUrl);
+    const port = Number(url.port);
+    return Number.isFinite(port) && port > 0 ? port : 8093;
+  } catch {
+    return 8093;
+  }
+}
+
+async function waitForReady(baseUrl: string, timeoutMs: number): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      const response = await fetch(readyUrl(baseUrl), {
+        signal: AbortSignal.timeout(2000),
+      });
+      if (response.ok) return true;
+    } catch {
+      // not ready yet
+    }
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+  }
+  return false;
+}
+
+async function ensureLocalServer(baseUrl: string, config: {
+  localBinaryPath: string;
+  localModelDir: string;
+}): Promise<void> {
+  if (!isLocalBaseUrl(baseUrl)) return;
+  try {
+    const response = await fetch(readyUrl(baseUrl), {
+      signal: AbortSignal.timeout(2000),
+    });
+    if (response.ok) return;
+  } catch {
+    // need to start
+  }
+  if (localServerStarting) return;
+  if (!config.localBinaryPath) return;
+  localServerStarting = true;
+  try {
+    const port = localServerPort(baseUrl);
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      PORT: String(port),
+    };
+    if (config.localModelDir) {
+      env.TINYASR_MODEL_DIR = config.localModelDir;
+    }
+    const proc = spawn(config.localBinaryPath, [], {
+      env,
+      detached: true,
+      stdio: "ignore",
+    });
+    proc.unref();
+    localServerProcess = proc;
+    proc.on("exit", () => {
+      localServerProcess = null;
+    });
+    await waitForReady(baseUrl, 60000);
+  } finally {
+    localServerStarting = false;
+  }
+}
+
 export default async function plugin(bb: BbPluginApi): Promise<void> {
   const settings = bb.settings.define({
     base_url: {
@@ -127,6 +207,27 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
       description: "Request timeout in milliseconds.",
       default: DEFAULT_TIMEOUT_MS,
     },
+    local_binary_path: {
+      type: "string",
+      label: "Local server binary path",
+      description:
+        "Path to a locally built tinyasr-server binary (used when auto-start is enabled).",
+      default: "",
+    },
+    local_model_dir: {
+      type: "string",
+      label: "Local model directory",
+      description:
+        "Directory containing TinyASR models (TINYASR_MODEL_DIR) for the local server.",
+      default: "",
+    },
+    auto_start_local: {
+      type: "boolean",
+      label: "Auto-start local server",
+      description:
+        "Start the local tinyasr-server binary automatically when the configured base_url is localhost and the server is not responding.",
+      default: false,
+    },
   });
 
   async function readConfig() {
@@ -148,14 +249,30 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
         typeof values.timeout_ms === "number" && values.timeout_ms > 0
           ? values.timeout_ms
           : DEFAULT_TIMEOUT_MS,
+      localBinaryPath:
+        typeof values.local_binary_path === "string"
+          ? values.local_binary_path.trim()
+          : "",
+      localModelDir:
+        typeof values.local_model_dir === "string"
+          ? values.local_model_dir.trim()
+          : "",
+      autoStartLocal: values.auto_start_local === true,
     };
   }
 
   async function status(): Promise<{ ready: true } | { ready: false; message: string }> {
+    const config = await readConfig();
+    if (config.autoStartLocal) {
+      await ensureLocalServer(config.baseUrl, {
+        localBinaryPath: config.localBinaryPath,
+        localModelDir: config.localModelDir,
+      });
+    }
     if (!(await ffmpegAvailable())) {
       return { ready: false, message: FFMPEG_MISSING_MESSAGE };
     }
-    const { baseUrl } = await readConfig();
+    const { baseUrl } = config;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 5000);
     try {
@@ -182,7 +299,14 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
     if (!(await ffmpegAvailable())) {
       throw new Error(FFMPEG_MISSING_MESSAGE);
     }
-    const { baseUrl, model, language, timeoutMs } = await readConfig();
+    const config = await readConfig();
+    if (config.autoStartLocal) {
+      await ensureLocalServer(config.baseUrl, {
+        localBinaryPath: config.localBinaryPath,
+        localModelDir: config.localModelDir,
+      });
+    }
+    const { baseUrl, model, language, timeoutMs } = config;
     const signal = options.signal;
 
     const input = Buffer.from(await audio.arrayBuffer());
