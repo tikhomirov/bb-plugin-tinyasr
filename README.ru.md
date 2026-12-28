@@ -50,3 +50,14 @@ TinyASR сам не декодирует OGG/Opus, поэтому нужна к�
 ## Лицензия
 
 MIT
+
+## Локальный сервер
+
+Если сервер уже есть (с загруженными моделями), укажите его `base_url`.
+Иначе включите `auto_start_local` и задайте `base_url` =
+`http://127.0.0.1:8093/v1`: плагин скачает готовый бинарник
+`tinyasr-server-linux-x86_64` из
+[релизов tinyasr-server](https://github.com/tikhomirov/tinyasr-server/releases/latest)
+и модели TinyASR + Silero VAD в `~/.local/share/bb-plugin-tinyasr`, затем
+запустит сервер. Либо укажите `local_binary_path` и `local_model_dir` для
+существующей установки. Требуется Linux x86_64 (glibc, OpenSSL 3) и ffmpeg.

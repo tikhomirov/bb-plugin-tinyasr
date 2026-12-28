@@ -1,6 +1,6 @@
 {
   "name": "bb-plugin-tinyasr",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "type": "module",
   "description": "TinyASR STT provider for BB voice input: transcribes recorded speech via a TinyASR server.",
   "author": "Tikhomirov Aleksei",
@@ -47,5 +47,11 @@
   },
   "bbMarketplace": {
     "category": "agents-and-providers"
-  }
+  },
+  "files": [
+    "dist",
+    "PLUGIN_OVERVIEW.md",
+    "README.md",
+    "README.ru.md"
+  ]
 }
