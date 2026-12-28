@@ -26,7 +26,7 @@
   },
   "bb": {
     "name": "TinyASR",
-    "description": "TinyASR speech-to-text provider for BB voice input.",
+    "description": "Transcribe voice input with a TinyASR server, converting recorded audio to WAV before recognition.",
     "branding": {
       "icon": "Mic"
     },
@@ -44,5 +44,8 @@
     "@types/node": "^22.0.0",
     "typescript": "^5.7.0",
     "vitest": "^3.2.4"
+  },
+  "bbMarketplace": {
+    "category": "agents-and-providers"
   }
 }
