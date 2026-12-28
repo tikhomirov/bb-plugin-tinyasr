@@ -1,33 +1,32 @@
 # bb-plugin-tinyasr
 
 TinyASR speech-to-text provider for BB voice input. Registers TinyASR as an
-AI service (`transcribe`) so BB can use a local/remote TinyASR server for
+AI service (`transcribe`) so BB can use a remote or local TinyASR server for
 voice transcription.
 
 ## Requirements
 
 - BB `>= 0.52`, Plugin SDK `>= 0.6.329`.
-- `ffmpeg` on the machine running the BB server (used to convert OGG/Opus
-  and other formats to 16 kHz mono WAV before sending to TinyASR). If
-  `ffmpeg` is missing, the plugin reports `not ready` with a clear message.
+- `ffmpeg` on the machine running the BB server (converts OGG/Opus and other
+  formats to 16 kHz mono WAV before sending to TinyASR). Without `ffmpeg` the
+  plugin reports `not ready` with an installation hint.
+- For local auto-start: Linux x86_64, macOS (arm64/x86_64), or Windows x86_64.
 
 ## Installation
-
-From a local checkout:
-
-```bash
-bb plugin install /path/to/bb-plugin-tinyasr --yes
-```
-
-Or from Git once published:
 
 ```bash
 bb plugin install git:https://github.com/tikhomirov/bb-plugin-tinyasr --yes
 ```
 
+Or from a local checkout:
+
+```bash
+bb plugin install /path/to/bb-plugin-tinyasr --yes
+```
+
 ## Configuration
 
-Settings (visible in BB settings for the plugin):
+Settings (BB settings for the plugin):
 
 | Key | Default | Description |
 | --- | --- | --- |
@@ -35,12 +34,27 @@ Settings (visible in BB settings for the plugin):
 | `model` | `tinyasr` | Model name sent to TinyASR. |
 | `language` | `ru` | Language hint (`ru`, `en`, `uk`). |
 | `timeout_ms` | `30000` | Request timeout in milliseconds. |
+| `local_binary_path` | `""` | Existing `tinyasr-server` binary path (optional). |
+| `local_model_dir` | `""` | Existing TinyASR models directory (optional). |
+| `auto_start_local` | `false` | Download/start a local server when `base_url` is localhost. |
 
-Use TinyASR for voice input:
+Enable for voice input:
 
 ```bash
 bb settings ai-services set voice tinyasr
 ```
+
+## Remote or local server
+
+To use an existing TinyASR server, set `base_url` to its URL.
+
+To run a local server (no server of your own), set `base_url` to
+`http://127.0.0.1:8093/v1` and enable `auto_start_local`. The plugin downloads
+the matching prebuilt binary from
+[tinyasr-server releases](https://github.com/tikhomirov/tinyasr-server/releases/latest)
+and the TinyASR + Silero VAD models into `~/.local/share/bb-plugin-tinyasr`,
+then starts the server. To use files you already have, set `local_binary_path`
+and `local_model_dir` instead.
 
 ## How it works
 
@@ -53,24 +67,9 @@ TinyASR does not decode OGG/Opus itself, hence the `ffmpeg` conversion.
 
 ## Health check
 
-On status requests the plugin calls `GET /ready` on the TinyASR server and
-checks that `ffmpeg` is available.
+On status requests the plugin checks `ffmpeg` and calls `GET /ready` on the
+TinyASR server.
 
 ## License
 
 MIT
-
-## Local server
-
-If you already have a TinyASR server (and downloaded models), set `base_url`
-to its URL. Otherwise BB can set up a local server for you:
-
-1. Set `base_url` to `http://127.0.0.1:8093/v1`.
-2. Enable `auto_start_local` in the plugin settings.
-3. The plugin downloads the prebuilt `tinyasr-server-linux-x86_64` binary from
-   [tinyasr-server releases](https://github.com/tikhomirov/tinyasr-server/releases/latest)
-   and the TinyASR + Silero VAD models into `~/.local/share/bb-plugin-tinyasr`,
-   then starts the server automatically.
-
-Alternatively, set `local_binary_path` and `local_model_dir` to use existing
-files. Supports Linux x86_64, macOS (arm64/x86_64) and Windows x86_64; requires `ffmpeg`.
