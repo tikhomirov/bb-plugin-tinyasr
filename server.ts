@@ -1,7 +1,11 @@
 import { execFile, spawn } from "node:child_process";
 import { access, chmod, mkdir, rename, writeFile, unlink } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { createReadStream } from "node:fs";
+import { createGunzip } from "node:zlib";
+import { Writable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import { promisify } from "node:util";
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 
@@ -13,15 +17,19 @@ const DEFAULT_LANGUAGE = "ru";
 const DEFAULT_TIMEOUT_MS = 30000;
 
 const FFMPEG_MISSING_MESSAGE =
-  "ffmpeg is not installed or not on PATH. Install ffmpeg (for example `sudo apt install ffmpeg`) and restart BB.";
+  "ffmpeg is not installed or not on PATH. Install ffmpeg on the BB server (Windows: winget install Gyan.FFmpeg; macOS: brew install ffmpeg; Debian/Ubuntu: sudo apt install ffmpeg) and restart BB.";
 
+const SERVER_VERSION = "v0.1.5";
 const LOCAL_INSTALL_DIR = join(homedir(), ".local", "share", "bb-plugin-tinyasr");
 const RELEASE_BASE_URL =
-  "https://github.com/tikhomirov/tinyasr-server/releases/latest/download";
+  `https://github.com/tikhomirov/tinyasr-server/releases/download/${SERVER_VERSION}`;
 
-function localBinaryAsset(): string {
+export function localBinaryAsset(): string {
   const platform = process.platform;
   const arch = process.arch;
+  if (!((platform === "darwin" && ["arm64", "x64"].includes(arch)) || (["win32", "linux"].includes(platform) && arch === "x64"))) {
+    throw new Error(`Unsupported TinyASR platform: ${platform}/${arch}. Configure local_binary_path explicitly.`);
+  }
   if (platform === "darwin") {
     return arch === "arm64"
       ? "tinyasr-server-macos-arm64"
@@ -52,12 +60,12 @@ async function exists(path: string): Promise<boolean> {
   }
 }
 
-async function downloadFile(url: string, destination: string): Promise<void> {
+export async function downloadFile(url: string, destination: string): Promise<void> {
   const response = await fetch(url, { signal: AbortSignal.timeout(300000) });
   if (!response.ok || response.body === null) {
     throw new Error(`Failed to download ${url}: HTTP ${response.status}`);
   }
-  await mkdir(destination.slice(0, destination.lastIndexOf("/")), { recursive: true });
+  await mkdir(dirname(destination), { recursive: true });
   const temp = `${destination}.part`;
   try {
     await writeFile(temp, Buffer.from(await response.arrayBuffer()));
@@ -158,7 +166,19 @@ async function convertToWav(input: Buffer, signal?: AbortSignal): Promise<Buffer
 
 
 let localServerProcess: ReturnType<typeof spawn> | null = null;
-let localServerStarting = false;
+let localServerStart: Promise<void> | null = null;
+
+export async function validModel(path: string): Promise<boolean> {
+  try {
+    let bytes = 0;
+    await pipeline(createReadStream(path), createGunzip(), new Writable({
+      write(chunk, _encoding, callback) { bytes += chunk.length; callback(); },
+    }));
+    return bytes > 0;
+  } catch {
+    return false;
+  }
+}
 
 function isLocalBaseUrl(baseUrl: string): boolean {
   try {
@@ -195,12 +215,25 @@ async function waitForReady(baseUrl: string, timeoutMs: number): Promise<boolean
   return false;
 }
 
-async function ensureLocalServer(baseUrl: string, config: {
+export async function ensureLocalServer(baseUrl: string, config: {
   localBinaryPath: string;
   localModelDir: string;
   autoStartLocal: boolean;
 }): Promise<void> {
   if (!config.autoStartLocal || !isLocalBaseUrl(baseUrl)) return;
+  if (localServerStart) return localServerStart;
+  localServerStart = startLocalServer(baseUrl, config);
+  try {
+    await localServerStart;
+  } finally {
+    localServerStart = null;
+  }
+}
+
+async function startLocalServer(baseUrl: string, config: {
+  localBinaryPath: string;
+  localModelDir: string;
+}): Promise<void> {
   try {
     const response = await fetch(readyUrl(baseUrl), {
       signal: AbortSignal.timeout(2000),
@@ -209,50 +242,48 @@ async function ensureLocalServer(baseUrl: string, config: {
   } catch {
     // need to start
   }
-  if (localServerStarting) return;
-  localServerStarting = true;
-  try {
-    let binaryPath = config.localBinaryPath;
-    let modelDir = config.localModelDir;
-    if (!binaryPath || !modelDir || !(await exists(binaryPath))) {
-      await mkdir(LOCAL_INSTALL_DIR, { recursive: true });
-      if (!binaryPath || !(await exists(binaryPath))) {
-        binaryPath = join(LOCAL_INSTALL_DIR, localBinaryFileName());
-        if (!(await exists(binaryPath))) {
-          await downloadFile(`${RELEASE_BASE_URL}/${localBinaryAsset()}`, binaryPath);
-          if (process.platform !== "win32") await chmod(binaryPath, 0o755);
-        }
-      }
-      if (!modelDir || !(await exists(modelDir))) {
-        modelDir = join(LOCAL_INSTALL_DIR, "models");
-        await mkdir(modelDir, { recursive: true });
-        for (const [name, url] of Object.entries(MODEL_URLS)) {
-          const target = join(modelDir, name);
-          if (!(await exists(target))) {
-            await downloadFile(url, target);
-          }
-        }
-      }
+  if (localServerProcess) {
+    if (await waitForReady(baseUrl, 60000)) return;
+    throw new Error("TinyASR local server did not become ready within 60 seconds.");
+  }
+  const binaryDir = join(LOCAL_INSTALL_DIR, SERVER_VERSION, `${process.platform}-${process.arch}`);
+  const binaryPath = config.localBinaryPath || join(binaryDir, localBinaryFileName());
+  if (!(await exists(binaryPath))) {
+    if (config.localBinaryPath) throw new Error(`TinyASR binary not found: ${binaryPath}`);
+    await downloadFile(`${RELEASE_BASE_URL}/${localBinaryAsset()}`, binaryPath);
+    if (process.platform !== "win32") await chmod(binaryPath, 0o755);
+  }
+  const modelDir = config.localModelDir || process.env.TINYASR_MODEL_DIR || join(LOCAL_INSTALL_DIR, "models");
+  for (const [name, url] of Object.entries(MODEL_URLS)) {
+    const target = join(modelDir, name);
+    if (await validModel(target)) continue;
+    if (config.localModelDir || process.env.TINYASR_MODEL_DIR) {
+      throw new Error(`TinyASR model missing or corrupt: ${target}`);
     }
-    const port = localServerPort(baseUrl);
-    const env: NodeJS.ProcessEnv = {
-      ...process.env,
-      PORT: String(port),
-      TINYASR_MODEL_DIR: modelDir,
-    };
-    const proc = spawn(binaryPath, [], {
-      env,
-      detached: true,
-      stdio: "ignore",
-    });
-    proc.unref();
-    localServerProcess = proc;
-    proc.on("exit", () => {
-      localServerProcess = null;
-    });
-    await waitForReady(baseUrl, 60000);
-  } finally {
-    localServerStarting = false;
+    await downloadFile(url, target);
+    if (!(await validModel(target))) {
+      await unlink(target).catch(() => undefined);
+      throw new Error(`Downloaded TinyASR model is corrupt: ${target}`);
+    }
+  }
+  const proc = spawn(binaryPath, [], {
+    env: { ...process.env, PORT: String(localServerPort(baseUrl)), TINYASR_MODEL_DIR: modelDir },
+    detached: true,
+    stdio: "ignore",
+  });
+  await new Promise<void>((resolve, reject) => {
+    proc.once("error", reject);
+    proc.once("spawn", resolve);
+  });
+  // Keep an error listener for the entire lifetime of the child.
+  proc.on("error", () => { if (localServerProcess === proc) localServerProcess = null; });
+  proc.unref();
+  localServerProcess = proc;
+  proc.on("exit", () => { if (localServerProcess === proc) localServerProcess = null; });
+  if (!(await waitForReady(baseUrl, 60000))) {
+    proc.kill();
+    if (localServerProcess === proc) localServerProcess = null;
+    throw new Error("TinyASR local server did not become ready within 60 seconds.");
   }
 }
 
@@ -338,12 +369,16 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
 
   async function status(): Promise<{ ready: true } | { ready: false; message: string }> {
     const config = await readConfig();
-    if (config.autoStartLocal) {
-      await ensureLocalServer(config.baseUrl, {
-        localBinaryPath: config.localBinaryPath,
-        localModelDir: config.localModelDir,
-        autoStartLocal: config.autoStartLocal,
-      });
+    try {
+      if (config.autoStartLocal) {
+        await ensureLocalServer(config.baseUrl, {
+          localBinaryPath: config.localBinaryPath,
+          localModelDir: config.localModelDir,
+          autoStartLocal: config.autoStartLocal,
+        });
+      }
+    } catch (error) {
+      return { ready: false, message: error instanceof Error ? error.message : String(error) };
     }
     if (!(await ffmpegAvailable())) {
       return { ready: false, message: FFMPEG_MISSING_MESSAGE };
@@ -442,6 +477,8 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
       localBinaryPath: initial.localBinaryPath,
       localModelDir: initial.localModelDir,
       autoStartLocal: initial.autoStartLocal,
+    }).catch((error: unknown) => {
+      console.error("TinyASR local auto-start failed:", error);
     });
   }
 

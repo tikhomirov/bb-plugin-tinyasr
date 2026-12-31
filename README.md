@@ -1,3 +1,5 @@
+![bb-plugin-tinyasr](assets/cover.webp)
+
 # bb-plugin-tinyasr
 
 TinyASR speech-to-text provider for BB voice input. Registers TinyASR as an
@@ -50,11 +52,33 @@ To use an existing TinyASR server, set `base_url` to its URL.
 
 To run a local server (no server of your own), set `base_url` to
 `http://127.0.0.1:8093/v1` and enable `auto_start_local`. The plugin downloads
-the matching prebuilt binary from
-[tinyasr-server releases](https://github.com/tikhomirov/tinyasr-server/releases/latest)
-and the TinyASR + Silero VAD models into `~/.local/share/bb-plugin-tinyasr`,
-then starts the server. To use files you already have, set `local_binary_path`
-and `local_model_dir` instead.
+the matching prebuilt v0.1.5 binary and the TinyASR + Silero VAD models,
+then starts the server. Managed binaries are cached by version and platform:
+
+- Linux/macOS: `~/.local/share/bb-plugin-tinyasr/v0.1.5/<platform>-<arch>/`.
+- Windows: `%USERPROFILE%\.local\share\bb-plugin-tinyasr\v0.1.5\win32-x64\`.
+- Models: `models` under the same installation root (outside the version directory).
+
+The Windows binary is `tinyasr-server.exe`. The plugin does not use `/opt` or
+require a Unix shell. Install ffmpeg separately and ensure it is on the BB
+server process PATH (for example `winget install Gyan.FFmpeg` on Windows,
+`brew install ffmpeg` on macOS, `sudo apt install ffmpeg` on Debian/Ubuntu).
+Restart BB after changing PATH.
+
+`local_binary_path` selects an existing executable; an invalid explicit path
+is reported instead of silently downloading a replacement. Use absolute paths.
+Model-directory priority is `local_model_dir`, then inherited
+`TINYASR_MODEL_DIR`, then the managed `models` directory. This resolved path is
+always passed to the child as `TINYASR_MODEL_DIR`; `PORT` comes from `base_url`.
+Other environment variables are inherited. TTS settings are not managed by this
+STT plugin.
+
+Missing or corrupt managed gzip models (`en-ru-uk.tzf.gz`, `silero_vad.onnx.gz`)
+are downloaded again. Explicit model directories are validated but never modified;
+replace invalid files yourself. Binary versions have separate caches, so old
+unversioned binaries are not reused. Concurrent auto-start calls share one start
+attempt; startup errors and the 60-second readiness timeout are reported. This
+is on-demand startup, not a system service or continuous restart supervisor.
 
 ## How it works
 

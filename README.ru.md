@@ -1,3 +1,5 @@
+![bb-plugin-tinyasr](assets/cover.webp)
+
 # bb-plugin-tinyasr
 
 Плагин BB, подключающий TinyASR как провайдер распознавания речи (STT) для
@@ -46,10 +48,33 @@ bb settings ai-services set voice tinyasr
 Для существующего сервера укажите его `base_url`.
 
 Для локального режима задайте `base_url` = `http://127.0.0.1:8093/v1` и
-включите `auto_start_local`: плагин скачает подходящий бинарник из
-[релизов tinyasr-server](https://github.com/tikhomirov/tinyasr-server/releases/latest)
-и модели TinyASR + Silero VAD в `~/.local/share/bb-plugin-tinyasr`, затем
-запустит сервер. Для своих файлов задайте `local_binary_path` и `local_model_dir`.
+включите `auto_start_local`: плагин скачает подходящий бинарник v0.1.5 и
+модели TinyASR + Silero VAD, затем запустит сервер.
+
+- Бинарники Linux/macOS: `~/.local/share/bb-plugin-tinyasr/v0.1.5/<platform>-<arch>/`.
+- Windows: `%USERPROFILE%\.local\share\bb-plugin-tinyasr\v0.1.5\win32-x64\`.
+- Модели: `models` в общем каталоге установки, вне каталога версии.
+
+В Windows используется `tinyasr-server.exe`; `/opt` и Unix-shell не нужны.
+ffmpeg устанавливается отдельно и должен быть в PATH процесса сервера BB:
+например, `winget install Gyan.FFmpeg` в Windows, `brew install ffmpeg` в macOS,
+`sudo apt install ffmpeg` в Debian/Ubuntu. После изменения PATH перезапустите BB.
+
+`local_binary_path` задаёт существующий исполняемый файл; ошибочный явный путь
+не заменяется автоматической загрузкой. Используйте абсолютные пути.
+Приоритет каталога моделей: `local_model_dir`, затем унаследованный
+`TINYASR_MODEL_DIR`, затем управляемый каталог `models`. Выбранный путь всегда
+передаётся дочернему процессу как `TINYASR_MODEL_DIR`, а `PORT` берётся из
+`base_url`. Остальные переменные окружения наследуются. Этот STT-плагин не
+управляет настройками TTS.
+
+Отсутствующие и повреждённые управляемые gzip-модели (`en-ru-uk.tzf.gz`,
+`silero_vad.onnx.gz`) скачиваются повторно. Явно заданный каталог проверяется,
+но не изменяется: повреждённые файлы замените самостоятельно. Кэш бинарников
+разделён по версиям; старый бинарник вне каталога версии не используется.
+Параллельные вызовы ожидают одну попытку запуска; ошибки и таймаут готовности
+60 секунд сообщаются вызывающему коду. Это запуск по запросу, не системная
+служба и не постоянный супервизор перезапуска.
 
 ## Как это работает
 
